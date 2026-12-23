@@ -23,6 +23,13 @@ const C = {
   orange: '#e57b22', red: '#c0392b', green: '#2e8b57',
 };
 
+// Spacing. The ticket is drawn with NORMAL first; if it runs onto another page it is redrawn with
+// COMPACT, and the compact version is kept only if it needs fewer pages (so a ticket never ends
+// with a nearly empty page just because one reminder did not fit).
+const NORMAL = { refGap: 16, title: 26, paxMin: 21, paxPad: 12, afterPax: 22, rowPad: 7, lineGap: 0.5, layover: 21, afterJourney: 14, remLineGap: 2, remGap: 6 };
+const COMPACT = { refGap: 10, title: 21, paxMin: 18, paxPad: 8, afterPax: 14, rowPad: 4, lineGap: 0, layover: 17, afterJourney: 8, remLineGap: 1, remGap: 3 };
+let S = NORMAL; // set for the duration of one (synchronous) render
+
 const STATUS_COLOR = { CANCELLED: C.red, CONFIRMED: C.green, TICKETED: C.green };
 
 const REMINDERS = [
@@ -53,14 +60,14 @@ function hline(doc, x1, x2, y, color = C.rule, width = 0.7) {
 function cellHeight(doc, lines, w) {
   return lines.reduce((h, l) => {
     doc.font(l.font).fontSize(l.size);
-    return h + doc.heightOfString(l.text, { width: w, lineGap: 0.5 });
+    return h + doc.heightOfString(l.text, { width: w, lineGap: S.lineGap });
   }, 0);
 }
 
 function drawCell(doc, lines, x, y, w, align = 'left') {
   lines.forEach((l) => {
     doc.fillColor(l.color).font(l.font).fontSize(l.size);
-    doc.text(l.text, x, y, { width: w, align, lineGap: 0.5 });
+    doc.text(l.text, x, y, { width: w, align, lineGap: S.lineGap });
     y = doc.y;
   });
 }
@@ -69,7 +76,7 @@ function sectionTitle(doc, title, y) {
   doc.fillColor(C.navy).font('Helvetica-Bold').fontSize(10.5);
   t(doc, title, M, y);
   hline(doc, M, W - M, y + 16, C.rule, 0.8);
-  return y + 26;
+  return y + S.title;
 }
 
 function header(doc, d) {
@@ -110,7 +117,7 @@ function referenceBox(doc, d, y) {
     doc.fillColor(c.color).font('Helvetica-Bold').fontSize(14);
     t(doc, c.value, c.x, y + 23);
   });
-  return y + h + 16;
+  return y + h + S.refGap;
 }
 
 function travelerTable(doc, d, y) {
@@ -134,9 +141,9 @@ function travelerTable(doc, d, y) {
       p.passport, String(p.checkin).toUpperCase(), String(p.cabin).toUpperCase(),
     ];
     doc.font('Helvetica-Bold').fontSize(9);
-    const rowH = Math.max(21, ...vals.map((v, i) => doc.heightOfString(v || ' ', { width: cols[i].w - 14 }) + 12));
+    const rowH = Math.max(S.paxMin, ...vals.map((v, i) => doc.heightOfString(v || ' ', { width: cols[i].w - 14 }) + S.paxPad));
     doc.fillColor(C.ink);
-    vals.forEach((v, i) => doc.text(v, cols[i].x + 7, y + 6.5, { width: cols[i].w - 14 }));
+    vals.forEach((v, i) => doc.text(v, cols[i].x + 7, y + S.paxPad / 2 + 0.5, { width: cols[i].w - 14 }));
     y += rowH;
     hline(doc, M, W - M, y);
   });
@@ -147,7 +154,7 @@ function travelerTable(doc, d, y) {
   cols.slice(1).forEach((c) => {
     doc.save().strokeColor(C.rule).lineWidth(0.7).moveTo(c.x, top).lineTo(c.x, y).stroke().restore();
   });
-  return y + 22;
+  return y + S.afterPax;
 }
 
 function flightHeader(doc, y) {
@@ -197,7 +204,7 @@ function segmentRow(doc, s, cabin, y) {
     cls: [{ text: cabin, font: 'Helvetica', size: 9.5, color: C.ink }],
     dur: [{ text: s.durationText, font: 'Helvetica', size: 8, color: C.muted }],
   };
-  const pad = 7;
+  const pad = S.rowPad;
   const rowH = Math.max(...Object.keys(cells).map((k) => cellHeight(doc, cells[k], COL[k][1]))) + pad * 2;
   return {
     height: rowH,
@@ -212,10 +219,10 @@ function segmentRow(doc, s, cabin, y) {
 }
 
 function layoverRow(doc, l, y) {
-  const h = 21;
+  const h = S.layover;
   const where = l.code ? `${l.city} (${l.code})` : l.city;
   doc.fillColor(C.orange).font('Helvetica-Oblique').fontSize(8.5);
-  t(doc, `Change of plane | ${l.duration} Layover in ${where}`, M, y + 7, { width: CW, align: 'center' });
+  t(doc, `Change of plane | ${l.duration} Layover in ${where}`, M, y + (h - 7) / 2, { width: CW, align: 'center' });
   hline(doc, M, W - M, y + h);
   return y + h;
 }
@@ -236,13 +243,13 @@ function journeyTable(doc, j, y) {
 
   j.segments.forEach((s) => {
     const row = segmentRow(doc, s, cabin, y);
-    const need = row.height + (s.layoverBefore ? 21 : 0);
+    const need = row.height + (s.layoverBefore ? S.layover : 0);
     const r = ensure(doc, y, need);
     y = r.broke ? flightHeader(doc, r.y) : r.y;
     if (s.layoverBefore) y = layoverRow(doc, s.layoverBefore, y);
     y = row.draw(y);
   });
-  return y + 14;
+  return y + S.afterJourney;
 }
 
 function reminders(doc, y) {
@@ -252,13 +259,13 @@ function reminders(doc, y) {
   const w = CW - 12;
   REMINDERS.forEach(([title, body]) => {
     doc.font('Helvetica').fontSize(8.5);
-    const h = doc.heightOfString(`${title} ${body}`, { width: w, lineGap: 2 });
-    ({ y } = ensure(doc, y, h + 6));
+    const h = doc.heightOfString(`${title} ${body}`, { width: w, lineGap: S.remLineGap });
+    ({ y } = ensure(doc, y, h + S.remGap));
     doc.fillColor(C.body).font('Helvetica').fontSize(8.5);
     t(doc, '•', M + 2, y);
-    doc.fillColor(C.ink).font('Helvetica-Bold').text(`${title} `, x, y, { width: w, lineGap: 2, continued: true })
-      .fillColor(C.body).font('Helvetica').text(body, { width: w, lineGap: 2 });
-    y = doc.y + 6;
+    doc.fillColor(C.ink).font('Helvetica-Bold').text(`${title} `, x, y, { width: w, lineGap: S.remLineGap, continued: true })
+      .fillColor(C.body).font('Helvetica').text(body, { width: w, lineGap: S.remLineGap });
+    y = doc.y + S.remGap;
   });
   return y;
 }
@@ -272,18 +279,14 @@ function footers(doc) {
   }
 }
 
-async function generateTicket(input) {
-  const d = normalize(input);
-  return new Promise((resolve, reject) => {
+// Draws the whole ticket with the given spacing. Returns the document (pages buffered, not ended).
+function render(d, spacing) {
+  S = spacing;
+  try {
     const doc = new PDFDocument({
       size: 'A4', margin: 0, autoFirstPage: false, bufferPages: true,
       info: { Title: `Itinerary ${d.pnr}`, Author: d.agency.name || d.agency.brand || '', Subject: 'Flight itinerary' },
     });
-    const chunks = [];
-    doc.on('data', (c) => chunks.push(c));
-    doc.on('end', () => resolve(Buffer.concat(chunks)));
-    doc.on('error', reject);
-
     doc.addPage();
     header(doc, d);
     let y = referenceBox(doc, d, 98);
@@ -293,6 +296,24 @@ async function generateTicket(input) {
     d.journeys.forEach((j) => { y = journeyTable(doc, j, y); });
     reminders(doc, y + 4);
     footers(doc);
+    return doc;
+  } finally {
+    S = NORMAL;
+  }
+}
+
+async function generateTicket(input) {
+  const d = normalize(input);
+  let doc = render(d, NORMAL);
+  if (doc.bufferedPageRange().count > 1) {
+    const compact = render(d, COMPACT);
+    if (compact.bufferedPageRange().count < doc.bufferedPageRange().count) doc = compact;
+  }
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    doc.on('data', (c) => chunks.push(c));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
     doc.end();
   });
 }
