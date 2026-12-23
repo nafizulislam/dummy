@@ -280,7 +280,11 @@ async function generate() {
   const dl = $('dl'); dl.href = url; dl.download = `itinerary-${$('pnr').value.trim() || 'ticket'}.pdf`; dl.style.display = 'inline-block';
 }
 
-$('addPax').onclick = () => $('pax').appendChild(paxRow());
+$('addPax').onclick = () => {
+  // one airline PNR holds at most 9 passengers
+  if ($('pax').children.length >= 9) return alert('9 is the most one PNR can hold. For 10+ use a group booking or split into 2 PNRs.');
+  $('pax').appendChild(paxRow());
+};
 $('addJourney').onclick = () => $('journeys').appendChild(journeyRow());
 $('gen').onclick = generate;
 $('loadSample').onclick = async () => {

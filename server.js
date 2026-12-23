@@ -65,9 +65,9 @@ app.post('/api/agent', async (req, res) => {
     res.json({ ...out, history });
   } catch (e) {
     if (e instanceof Anthropic.AuthenticationError || /authentication|api key|credential/i.test(e.message || '')) {
-      return res.status(401).json({ error: 'No valid Anthropic API key. Set ANTHROPIC_API_KEY on the server (or "anthropicKey" in config/api.json) and redeploy/restart.' });
+      return res.status(401).json({ error: 'No working AI key. Set ANTHROPIC_API_KEY and/or GEMINI_API_KEY on the server (or "anthropicKey" / "googleKey" in config/api.json) and redeploy/restart.' });
     }
-    if (e instanceof Anthropic.RateLimitError) return res.status(429).json({ error: 'Rate limited - try again in a moment.' });
+    if (e instanceof Anthropic.RateLimitError || e.status === 429) return res.status(429).json({ error: 'Rate limited - try again in a moment.' });
     console.error(e);
     res.status(500).json({ error: 'Agent error: ' + (e.message || 'unknown') });
   }

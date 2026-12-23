@@ -1,5 +1,7 @@
 {
   "anthropicKey": "",
+  "googleKey": "",
+  "geminiModel": "",
   "aviationstackKey": "",
   "duffelToken": "",
   "appPassword": ""

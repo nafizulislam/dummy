@@ -1,5 +1,6 @@
 // AI booking agent: takes a plain-language request, searches routes/flights with tools,
-// then builds the itinerary PDF. Uses the Claude API with a manual tool loop.
+// then builds the itinerary PDF. Uses the Claude API with a manual tool loop,
+// falling back to Gemini (src/gemini.js) when Claude is unavailable.
 const fs = require('fs');
 const path = require('path');
 const Anthropic = require('@anthropic-ai/sdk');
@@ -8,6 +9,7 @@ const { generateTicket } = require('./pdf');
 const { normalize } = require('./normalize');
 const { STATUSES } = require('./data');
 const duffel = require('./duffel');
+const gemini = require('./gemini');
 
 const MODEL = 'claude-opus-5-5';
 const MAX_STEPS = 14;
@@ -23,7 +25,8 @@ let client = null;
 function getClient() {
   if (!client) {
     const apiKey = anthropicKey();
-    client = apiKey ? new Anthropic({ apiKey }) : new Anthropic(); // falls back to env/profile credentials
+    // maxRetries 1: fail over to Gemini quickly instead of retrying Claude for a long time
+    client = apiKey ? new Anthropic({ apiKey, maxRetries: 1 }) : new Anthropic({ maxRetries: 1 }); // falls back to env/profile credentials
   }
   return client;
 }
@@ -248,24 +251,45 @@ async function runTool(name, input) {
   }
 }
 
-// One agent turn: runs the tool loop until Claude replies in text. `messages` is mutated (conversation memory).
+function callClaude(messages) {
+  return getClient().messages.create({
+    model: MODEL,
+    max_tokens: 16000,
+    thinking: { type: 'adaptive' },
+    output_config: { effort: 'medium' },
+    system: SYSTEM,
+    tools: TOOLS,
+    messages,
+  });
+}
+
+// One agent turn: runs the tool loop until the model replies in text. `messages` is mutated (conversation memory).
+// Claude is used first; if a Claude call fails and a Gemini key is set, the rest of the turn runs on Gemini.
 async function chat(messages, userText) {
   messages.push({ role: 'user', content: userText });
   const steps = [];
   let ticket = null; // booking data of the last PDF built this turn; the page renders it
+  let useGemini = false;
+  const signatures = {}; // Gemini thought signatures for this turn's function calls
 
   for (let i = 0; i < MAX_STEPS; i++) {
-    const response = await getClient().messages.create({
-      model: MODEL,
-      max_tokens: 16000,
-      thinking: { type: 'adaptive' },
-      output_config: { effort: 'medium' },
-      system: SYSTEM,
-      tools: TOOLS,
-      messages,
-    });
+    let response;
+    if (!useGemini) {
+      try {
+        response = await callClaude(messages);
+      } catch (e) {
+        if (!gemini.geminiKey()) throw e;
+        console.warn('Claude call failed, falling back to Gemini:', e.message);
+        useGemini = true;
+        steps.push(`Claude unavailable, using Gemini (${gemini.geminiModel()})`);
+      }
+    }
+    if (useGemini) {
+      response = await gemini.createMessage({ system: SYSTEM, tools: TOOLS, messages, maxTokens: 16000, signatures });
+    }
 
-    messages.push({ role: 'assistant', content: response.content });
+    // never store an empty assistant message: Claude rejects it on the next turn
+    messages.push({ role: 'assistant', content: response.content.length ? response.content : [{ type: 'text', text: '(no reply)' }] });
 
     if (response.stop_reason === 'refusal') {
       return { reply: 'The assistant declined this request.', steps, ticket };
